@@ -1,6 +1,7 @@
 # Stack de produção: app e phpMyAdmin são publicados por um proxy reverso já existente no
-# servidor (que termina o TLS), através da rede externa 'proxy' — declarada abaixo, sem
-# precisar de `docker network connect` manual depois do `up`.
+# servidor (que termina o TLS), através da rede 'dblab-web', criada aqui e usada só pelo lab.
+# O proxy entra nela (declarada como externa no compose dele). Não use a rede 'proxy', comum aos
+# outros sistemas do servidor: por ela, quem invadisse o lab alcançaria todos eles.
 #
 # O MySQL aceita conexão direta, de propósito, pra alunos usarem o SGBD que preferirem —
 # as camadas que protegem isso estão no SECURITY.md ("MySQL acessível diretamente").
@@ -103,7 +104,7 @@ services:
       # AllowRoot=false: ninguém tenta (nem adivinha) login de root pela página pública.
       - ./docker/phpmyadmin-config.user.inc.php:/etc/phpmyadmin/config.user.inc.php:ro
     # Só em 127.0.0.1 (acesso de manutenção por túnel SSH) — o acesso público passa pelo
-    # proxy reverso, via rede 'proxy' abaixo, apontando pro container na porta 80.
+    # proxy reverso, via rede 'dblab-web' abaixo, apontando pro container na porta 80.
     ports:
       - "127.0.0.1:${PMA_PORT}:80"
     depends_on:
@@ -121,7 +122,7 @@ services:
           memory: ${PMA_MEM_LIMIT:-256M}
     networks:
       - dblab-net
-      - proxy
+      - dblab-web
 
   app:
     build:
@@ -184,14 +185,14 @@ services:
           memory: ${APP_MEM_LIMIT:-1G}
     networks:
       - dblab-net
-      - proxy
+      - dblab-web
 
   # Reinicia sozinho qualquer container marcado "unhealthy" pelo HEALTHCHECK do Docker —
   # sem isso, `restart: unless-stopped` só age se o processo cair de vez (crash), não se
   # ele travar mas continuar "vivo" (ex.: php-fpm engasgado, nginx no ar mas sem responder
-  # rota nenhuma). Só reage a `mysql` e `app` (únicos com HEALTHCHECK definido); precisa
-  # do socket do Docker pra poder reiniciar containers — acesso equivalente a root no host,
-  # aceito de propósito aqui em troca de resiliência real (ver SECURITY.md).
+  # rota nenhuma). Vale pra todo container do servidor com HEALTHCHECK, não só os do lab.
+  # Não recebe o socket do Docker (seria root no host): usa o socket filtrado do
+  # `autoheal-docker`, que só lista e reinicia containers.
   autoheal:
     image: willfarrell/autoheal:1.2.0
     container_name: dblab-autoheal
@@ -199,13 +200,41 @@ services:
     environment:
       AUTOHEAL_CONTAINER_LABEL: all
       AUTOHEAL_INTERVAL: 30
+      DOCKER_SOCK: /filtrado/docker.sock
+    depends_on:
+      - autoheal-docker
+    network_mode: none
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
+      - dblab-autoheal-sock:/filtrado
     deploy:
       resources:
         limits:
           cpus: "${AUTOHEAL_CPUS:-0.25}"
           memory: ${AUTOHEAL_MEM_LIMIT:-64M}
+
+  # Filtro entre o autoheal e o Docker. root sem nenhuma capability: só o bastante pra ler o
+  # socket do Docker e criar o filtrado no volume.
+  autoheal-docker:
+    image: wollomatic/socket-proxy:1@sha256:fead157c4de4092461267092be49c993c2e6dd296a54c89ed04b8c870016b045
+    container_name: dblab-autoheal-docker
+    restart: always
+    user: "0:0"
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    command:
+      - -loglevel=WARN
+      - -proxysocketendpoint=/filtrado/docker.sock
+      - -allowGET=^/containers/json$$
+      - -allowPOST=^/containers/[a-f0-9]+/restart$$
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - dblab-autoheal-sock:/filtrado
+    deploy:
+      resources:
+        limits:
+          memory: 32M
 
 # Volumes com nome fixo (persistem através de renomeações da pasta do compose).
 volumes:
@@ -217,11 +246,12 @@ volumes:
     name: dblab-app-backups
   dblab-guide-videos:
     name: dblab-guide-videos
+  dblab-autoheal-sock:
+    name: dblab-autoheal-sock
 
 networks:
   dblab-net:
     name: dblab-net
-  # Rede do proxy reverso, já existente no servidor — não é criada por este projeto.
-  proxy:
-    external: true
-    name: proxy
+  # Só o app, o phpMyAdmin e o proxy reverso do servidor.
+  dblab-web:
+    name: dblab-web
