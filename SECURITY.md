@@ -417,8 +417,8 @@ queda:
   container cresce sem limite até encher o disco.
 - **`autoheal`**: reinicia sozinho `mysql` ou `app` se o `HEALTHCHECK` marcar "unhealthy" —
   cobre um processo travado mas ainda "vivo", que o `restart: unless-stopped` não pega.
-  Precisa do socket do Docker (equivalente a root no host); aceito de propósito em troca de
-  resiliência.
+  Não recebe o socket do Docker (equivalente a root no host): fala com um filtro
+  (`autoheal-docker`) que só permite listar e reiniciar containers.
 - **`restart: unless-stopped`** em todos os serviços: volta sozinho depois de crash ou reboot.
 - **Migrations no boot com retry** (`docker/app-entrypoint.sh`): a app só sobe depois que o
   banco responde e as migrations rodam.
