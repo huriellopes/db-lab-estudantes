@@ -418,6 +418,9 @@ nginx do container só confia no `X-Forwarded-For` vindo de rede privada — ver
   sua vez, lê o repositório com uma *deploy key* só de leitura.
 - **Segredos**: host, usuário e chave do deploy ficam nos *secrets* do repositório; o `.env` de
   produção existe só no servidor (formato em `.env.production.example`), nunca no git.
+- **Rede própria**: app e phpMyAdmin ficam na rede `dblab-web`, só com o proxy reverso, e não
+  alcançam os outros sistemas do servidor. O compose do proxy declara `dblab-web` como externa;
+  num servidor novo, suba o lab antes do proxy.
 - **MySQL só via túnel SSH**: a porta é publicada em `127.0.0.1` e a conta `SSH_TUNNEL_USER`
   (sem shell, `PermitOpen` só pro MySQL) leva o SGBD do aluno até ela — passo a passo do
   servidor no `.env.production.example`; as camadas do próprio MySQL estão no
